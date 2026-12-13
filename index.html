@@ -198,7 +198,6 @@ input[type=range]::-moz-range-thumb{width:26px;height:26px;border-radius:50%;bac
     <div class="set-row"><label>Для левши<small>Крестовина слева</small></label><label class="switch"><input type="checkbox" id="sLeft"><span></span></label></div>
     <div class="set-row"><label>Ночная тема</label><label class="switch"><input type="checkbox" id="sNight"><span></span></label></div>
     <div class="set-row"><label>Меньше движения<small>Упрощённые анимации</small></label><label class="switch"><input type="checkbox" id="sReduce"><span></span></label></div>
-    <button class="btn ghost" id="bNoAds">Убрать рекламу</button>
     <button class="btn ghost" id="bShare2">Поделиться игрой</button>
     <button class="btn danger" id="bReset">Сбросить прогресс</button>
   </div>
@@ -291,7 +290,7 @@ input[type=range]::-moz-range-thumb{width:26px;height:26px;border-radius:50%;bac
 /* ================= CONFIG ================= */
 const CONFIG={
   total:103, perChapter:10,
-  devEnabled:true,        // выключите в релизе
+  devEnabled:false,       // включите только для отладки
   devPin:'2468',
   shareUrl:'',            // ссылка на страницу игры в RuStore / App Store / Яндекс Играх
   interstitialEvery:3,    // межстраничная реклама каждые N уровней
@@ -514,53 +513,31 @@ const Haptic={
 };
 
 /* ================= MONETIZATION ================= */
-const Monet={ysdk:null,
-  async init(){
-    try{
-      if(window.YaGames){
-        this.ysdk=await YaGames.init();
-        try{this.ysdk.features.LoadingAPI.ready();}catch(e){}
-        try{
-          const pay=await this.ysdk.getPayments({signed:false});
-          const list=await pay.getPurchases();
-          if(list.some(p=>p.productID==='no_ads')){save.noAds=true;persist();}
-        }catch(e){}
-      }
-    }catch(e){}
-    updateAdBadge();
-  },
+const Monet={
+  bridge(){return window.AndroidBridge||null;},
+  init(){},
   showInterstitial(){
     return new Promise(res=>{
-      if(save.noAds||!this.ysdk)return res();
-      try{this.ysdk.adv.showFullscreenAdv({callbacks:{onOpen:()=>Snd.pause(),onClose:()=>{Snd.resume();res();},onError:()=>{Snd.resume();res();}}});}
-      catch(e){res();}
+      const B=this.bridge();
+      if(!B){res();return;}
+      Snd.pause();
+      window.__onAdClosed=()=>{Snd.resume();res();};
+      try{B.showInterstitial();}catch(e){Snd.resume();res();}
     });
   },
   showRewarded(){
     return new Promise(res=>{
-      // Без рекламного SDK (разработка) подсказка выдаётся бесплатно.
-      // В релизе для RuStore сюда подключается Yandex Mobile Ads через нативный мост.
-      if(!this.ysdk){res(true);return;}
-      let got=false;
-      try{this.ysdk.adv.showRewardedVideo({callbacks:{onOpen:()=>Snd.pause(),onRewarded:()=>{got=true;},onClose:()=>{Snd.resume();res(got);},onError:()=>{Snd.resume();res(false);}}});}
-      catch(e){res(false);}
+      const B=this.bridge();
+      if(!B){res(true);return;}
+      Snd.pause();
+      let got=false,settled=false;
+      window.__onAdReward=()=>{got=true;};
+      window.__onAdClosed=()=>{Snd.resume();if(!settled){settled=true;res(got);}};
+      try{B.showRewarded();}catch(e){Snd.resume();if(!settled){settled=true;res(true);}}
     });
-  },
-  async buyNoAds(){
-    if(save.noAds){toast('Реклама уже отключена','Спасибо за поддержку!');return;}
-    if(this.ysdk){
-      try{
-        const pay=await this.ysdk.getPayments({signed:false});
-        await pay.purchase({id:'no_ads'});
-        save.noAds=true;persist();updateAdBadge();toast('Спасибо!','Реклама отключена навсегда');
-      }catch(e){toast('Покупка не завершена','Попробуйте позже');}
-    }else{
-      toast('Покупки недоступны','Подключите RuStore Billing или Яндекс Игры');
-    }
   }
 };
-function updateAdBadge(){$('#adBadge').style.display=save.noAds?'none':'block';$('#bNoAds').style.display=save.noAds?'none':'flex';}
-
+function updateAdBadge(){$('#adBadge').style.display=save.noAds?'none':'block';}
 /* ================= SHARE ================= */
 async function shareGame(){
   const url=CONFIG.shareUrl||location.href;
@@ -1043,7 +1020,7 @@ function bindSettings(){
   const T=(id,key,fn)=>{const el=$(id);el.addEventListener('change',()=>{s[key]=el.checked;if(fn)fn();persist();Haptic.fire('light');});};
   T('#sVibro','vibro');T('#sDpad','dpad',()=>{fitView();updateHUD();});T('#sLeft','left',updateHUD);
   T('#sReduce','reduce');T('#sNight','night',applyNight);
-  $('#bNoAds').onclick=()=>Monet.buyNoAds();
+  const bNA=$('#bNoAds');if(bNA)bNA.onclick=()=>{if(Monet.buyNoAds)Monet.buyNoAds();};
   $('#bShare2').onclick=shareGame;
   $('#bReset').onclick=()=>{if(!resetArm){resetArm=true;$('#bReset').textContent='Нажмите ещё раз для сброса';Haptic.fire('heavy');return;}resetArm=false;resetProgress();renderSettings();};
 }
